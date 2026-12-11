@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="te">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Register family</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Noto+Sans+Telugu:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+<header class="bar noprint">
+  <a class="brand" href="index.html" data-i18n="appName"></a>
+  <div class="lang"><button data-lang="te">తెలుగు</button><button data-lang="en">English</button></div>
+</header>
+<main>
+  <form id="f" novalidate>
+    <h1 data-i18n="regTitle"></h1>
+
+    <label for="ghat" data-i18n="ghat"></label>
+    <select id="ghat"></select>
+
+    <label for="vol" data-i18n="volunteerId"></label>
+    <input id="vol" type="number" inputmode="numeric" min="1" value="1">
+
+    <label for="phone" data-i18n="phone"></label>
+    <input id="phone" type="tel" inputmode="numeric" maxlength="10" autocomplete="off">
+
+    <label for="aadhaar" data-i18n="aadhaar"></label>
+    <input id="aadhaar" type="text" inputmode="numeric" maxlength="14" autocomplete="off">
+    <p class="note" data-i18n="aadhaarNote"></p>
+
+    <h2 data-i18n="members"></h2>
+    <div id="members"></div>
+    <button type="button" id="add" class="btn alt" data-i18n="addMember"></button>
+
+    <button type="submit" id="go" class="btn" data-i18n="createQR"></button>
+    <p id="msg" class="msg" role="status"></p>
+  </form>
+
+  <section id="result" hidden>
+    <h1 data-i18n="qrReady"></h1>
+    <p><b id="r-head"></b></p>
+    <p><span data-i18n="total"></span>: <b id="r-total"></b></p>
+    <div id="qr" class="qrbox"></div>
+    <p id="r-code" class="code"></p>
+    <button class="btn noprint" onclick="window.print()" data-i18n="print"></button>
+    <button class="btn alt noprint" onclick="location.reload()" data-i18n="newFamily"></button>
+  </section>
+</main>
+<script src="js/i18n.js"></script>
+<script>
+async function loadGhats() {
+  const gs = await (await fetch('/api/ghats')).json();
+  $('ghat').replaceChildren(...gs.map(g => new Option(g.name, g.ghat_id)));
+}
+
+function addMember(first) {
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML =
+    '<div class="nm"><label data-i18n="' + (first ? 'headName' : 'name') + '"></label><input class="m-name" maxlength="100"></div>' +
+    '<div><label data-i18n="age"></label><input class="m-age" type="number" inputmode="numeric" min="0" max="110"></div>' +
+    '<div><label data-i18n="gender"></label><select class="m-gender">' +
+    '<option value="M" data-i18n="male"></option><option value="F" data-i18n="female"></option><option value="O" data-i18n="other"></option></select></div>';
+  if (!first) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn alt sm';
+    b.dataset.i18n = 'remove';
+    b.onclick = () => d.remove();
+    d.append(b);
+  }
+  $('members').append(d);
+  translate(d);
+}
+
+$('add').onclick = () => addMember(false);
+
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const members = [...document.querySelectorAll('#members .row')].map(r => ({
+    name: r.querySelector('.m-name').value.trim(),
+    age: parseInt(r.querySelector('.m-age').value, 10),
+    gender: r.querySelector('.m-gender').value
+  }));
+  const body = {
+    ghat_id: +$('ghat').value,
+    issued_by: +$('vol').value,
+    head_phone: $('phone').value.trim(),
+    aadhaar: $('aadhaar').value.replace(/\s/g, ''),
+    members
+  };
+  if (!/^\d{12}$/.test(body.aadhaar) || !/^\d{10}$/.test(body.head_phone) || members.some(m => !m.name || isNaN(m.age))) {
+    return say($('msg'), 'errCheck', 'bad');
+  }
+  $('go').disabled = true;
+  try {
+    const r = await fetch('/api/family', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (r.status === 409) { say($('msg'), 'errDup', 'bad'); return; }
+    if (!r.ok) { say($('msg'), 'errServer', 'bad'); return; }
+    const d = await r.json();
+    $('f').hidden = true;
+    $('result').hidden = false;
+    $('r-head').textContent = members[0].name;
+    $('r-total').textContent = members.length;
+    $('r-code').textContent = d.qr_code;
+    new QRCode($('qr'), { text: d.qr_code, width: 240, height: 240 });
+  } catch (err) {
+    say($('msg'), 'errServer', 'bad');
+  } finally {
+    $('go').disabled = false;
+  }
+});
+
+addMember(true);
+loadGhats();
+</script>
+</body>
+</html>

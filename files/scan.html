@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="te">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan checkpoint</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Noto+Sans+Telugu:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<script src="https://unpkg.com/html5-qrcode"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="index.html" data-i18n="appName"></a>
+  <div class="lang"><button data-lang="te">తెలుగు</button><button data-lang="en">English</button></div>
+</header>
+<main>
+  <h1 data-i18n="scanTitle"></h1>
+
+  <label for="ghat" data-i18n="ghat"></label>
+  <select id="ghat"></select>
+
+  <label for="cp" data-i18n="checkpoint"></label>
+  <select id="cp"></select>
+
+  <label for="vol" data-i18n="volunteerId"></label>
+  <input id="vol" type="number" inputmode="numeric" min="1" value="1">
+
+  <div id="reader"></div>
+
+  <section id="result" hidden>
+    <h2 id="head"></h2>
+    <p><a id="tel"></a></p>
+    <p><span data-i18n="total"></span>: <b id="total"></b></p>
+    <ul id="members" class="plain"></ul>
+
+    <label for="present" data-i18n="present"></label>
+    <input id="present" type="number" inputmode="numeric" min="0">
+
+    <button id="ok" class="btn" data-i18n="confirm"></button>
+    <button id="cancel" class="btn alt" data-i18n="cancel"></button>
+  </section>
+
+  <p id="msg" class="msg" role="status"></p>
+</main>
+<script src="js/i18n.js"></script>
+<script>
+let currentQR = null, busy = false;
+
+async function loadCps() {
+  const cs = await (await fetch('/api/checkpoints?ghat_id=' + $('ghat').value)).json();
+  $('cp').replaceChildren(...cs.map(c => new Option(c.name, c.checkpoint_id)));
+}
+
+async function loadGhats() {
+  const gs = await (await fetch('/api/ghats')).json();
+  $('ghat').replaceChildren(...gs.map(g => new Option(g.name, g.ghat_id)));
+  await loadCps();
+}
+$('ghat').onchange = loadCps;
+
+function reset() {
+  $('result').hidden = true;
+  currentQR = null;
+}
+
+function showFamily(family, members) {
+  $('head').textContent = family.head_name;
+  $('tel').textContent = family.head_phone;
+  $('tel').href = 'tel:' + family.head_phone;
+  $('total').textContent = family.total_members;
+  $('present').value = family.total_members;
+
+  const ul = $('members');
+  ul.replaceChildren();
+  members.forEach(m => {
+    const li = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = m.name + ' (' + m.age + ')' + (m.is_child ? ' - ' + t('child') : '');
+    const b = document.createElement('button');
+    b.className = 'btn warn sm';
+    b.dataset.i18n = 'reportMissing';
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await fetch('/api/missing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_id: m.member_id, reported_by: +$('vol').value })
+        });
+        say($('msg'), r.ok ? 'reported' : 'errServer', r.ok ? 'good' : 'bad');
+      } catch (e) {
+        say($('msg'), 'errServer', 'bad');
+      }
+    };
+    li.append(label, b);
+    ul.append(li);
+  });
+  translate(ul);
+  $('result').hidden = false;
+  $('msg').textContent = '';
+}
+
+async function onScan(text) {
+  if (busy || text === currentQR) return;
+  busy = true;
+  currentQR = text;
+  try {
+    const r = await fetch('/api/family/' + encodeURIComponent(text));
+    if (!r.ok) { say($('msg'), 'invalid', 'bad'); currentQR = null; return; }
+    const { family, members } = await r.json();
+    showFamily(family, members);
+  } catch (e) {
+    say($('msg'), 'errServer', 'bad');
+    currentQR = null;
+  } finally {
+    busy = false;
+  }
+}
+
+$('ok').onclick = async () => {
+  $('ok').disabled = true;
+  try {
+    const r = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        qr_code: currentQR,
+        checkpoint_id: +$('cp').value,
+        volunteer_id: +$('vol').value,
+        members_present: +$('present').value,
+        client_event_id: crypto.randomUUID()
+      })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) say($('msg'), 'errServer', 'bad');
+    else say($('msg'), d.mismatch ? 'mismatch' : 'recorded', d.mismatch ? 'bad' : 'good');
+    reset();
+  } catch (e) {
+    say($('msg'), 'errServer', 'bad');
+  } finally {
+    $('ok').disabled = false;
+  }
+};
+
+$('cancel').onclick = reset;
+
+loadGhats();
+new Html5Qrcode('reader')
+  .start({ facingMode: 'environment' }, { fps: 10, qrbox: 240 }, onScan)
+  .catch(() => say($('msg'), 'errCamera', 'bad'));
+</script>
+</body>
+</html>

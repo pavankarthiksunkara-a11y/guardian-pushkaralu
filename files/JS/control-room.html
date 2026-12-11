@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="te">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Control room</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Noto+Sans+Telugu:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="index.html" data-i18n="appName"></a>
+  <div class="lang"><button data-lang="te">తెలుగు</button><button data-lang="en">English</button></div>
+</header>
+<main>
+  <h1 data-i18n="controlTitle"></h1>
+  <p class="note"><span data-i18n="updated"></span>: <span id="upd">-</span></p>
+  <div id="list"></div>
+  <p id="msg" class="msg" role="status"></p>
+</main>
+<script src="js/i18n.js"></script>
+<script>
+let rows = [];
+
+function line(parent, key, value, cls) {
+  const p = document.createElement('p');
+  if (cls) p.className = cls;
+  const k = document.createElement('span');
+  k.dataset.i18n = key;
+  p.append(k, ': ');
+  if (value instanceof Node) p.append(value);
+  else p.append(document.createTextNode(value));
+  parent.append(p);
+}
+
+function fmt(ts) {
+  return ts ? new Date(ts).toLocaleString() : '-';
+}
+
+function render() {
+  const list = $('list');
+  list.replaceChildren();
+  if (!rows.length) {
+    const p = document.createElement('p');
+    p.dataset.i18n = 'none';
+    list.append(p);
+  }
+  rows.forEach(r => {
+    const c = document.createElement('article');
+    c.className = 'case';
+
+    const h = document.createElement('h2');
+    h.textContent = r.missing_person;
+    c.append(h);
+
+    line(c, 'head', r.head_name);
+    const tel = document.createElement('a');
+    tel.href = 'tel:' + r.head_phone;
+    tel.textContent = r.head_phone;
+    line(c, 'phone', tel);
+    line(c, 'lastCounter', r.last_counter_departed || '-', 'last');
+    line(c, 'lastSeen', fmt(r.last_seen_at));
+
+    const b = document.createElement('button');
+    b.className = 'btn sm';
+    b.style.marginTop = '12px';
+    b.dataset.i18n = 'markFound';
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const res = await fetch('/api/missing/' + r.report_id + '/found', { method: 'PATCH' });
+        if (!res.ok) throw new Error();
+        await load();
+      } catch (e) {
+        b.disabled = false;
+        say($('msg'), 'errServer', 'bad');
+      }
+    };
+    c.append(b);
+    list.append(c);
+  });
+  translate(list);
+}
+
+async function load() {
+  try {
+    const res = await fetch('/api/missing');
+    rows = await res.json();
+    render();
+    $('upd').textContent = new Date().toLocaleTimeString();
+  } catch (e) {
+    say($('msg'), 'errServer', 'bad');
+  }
+}
+
+document.addEventListener('langchange', render);
+load();
+setInterval(load, 10000);
+</script>
+</body>
+</html>
